@@ -1,3 +1,10 @@
+/// A wait of [seconds] (0 up to a year), or null for anything else: a negative
+/// or absurd value would overflow `Duration` or make a retry loop spin.
+Duration? retryDuration(int? seconds) =>
+    seconds == null || seconds < 0 || seconds > 366 * 24 * 3600
+        ? null
+        : Duration(seconds: seconds);
+
 /// Rate-limit details read from the headers of an API response.
 ///
 /// For requests made with an API key, [limit], [remaining] and [resetAt]
@@ -33,21 +40,23 @@ class RateLimitInfo {
     }
 
     final reset = intHeader('x-ratelimit-reset');
-    final retryAfter = intHeader('retry-after');
     final plan = lower['x-developer-api-plan'];
 
     return RateLimitInfo(
       limit: intHeader('x-ratelimit-limit'),
       remaining: intHeader('x-ratelimit-remaining'),
-      resetAt: reset == null
+      // Out-of-range values (for example milliseconds from some proxy) would
+      // make DateTime throw a RangeError; they become null instead.
+      resetAt: reset == null || reset < 0 || reset > _maxEpochSeconds
           ? null
           : DateTime.fromMillisecondsSinceEpoch(reset * 1000, isUtc: true),
       plan: plan == null || plan.isEmpty ? null : plan,
-      retryAfter: retryAfter == null || retryAfter < 0
-          ? null
-          : Duration(seconds: retryAfter),
+      retryAfter: retryDuration(intHeader('retry-after')),
     );
   }
+
+  /// Largest Unix time (seconds) a `DateTime` can hold.
+  static const int _maxEpochSeconds = 8640000000000;
 
   /// Request limit (daily quota for API-key requests).
   final int? limit;

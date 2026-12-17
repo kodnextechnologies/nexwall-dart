@@ -2,7 +2,7 @@ name: nexwall
 description: >-
   Dart and Flutter client for the NexWall Wallpaper API: categories, search,
   paging and random wallpapers (HD up to 4K) with typed models and a keyless demo.
-version: 0.1.0
+version: 0.1.1
 homepage: https://nexwall.kodnextech.com/wallpaper-api
 documentation: https://nexwall.kodnextech.com/wallpaper-api/docs
 repository: https://github.com/kodnextechnologies/nexwall-dart

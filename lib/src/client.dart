@@ -52,7 +52,9 @@ class NexWallClient {
   /// [timeout] applies to each request.
   ///
   /// Throws an [ArgumentError] when [apiKey] is empty or contains whitespace
-  /// or non-ASCII characters (the key itself is never included in the error).
+  /// or non-ASCII characters (the key itself is never included in the error),
+  /// or when [baseUrl] is plain `http://` on a host other than localhost, so
+  /// the key is never sent unencrypted.
   NexWallClient({
     required String apiKey,
     String baseUrl = defaultBaseUrl,
@@ -89,6 +91,13 @@ class NexWallClient {
   /// (`/categories`, `/wallpapers`, ...) to [defaultBaseUrl] and adds your
   /// API key on the server. No `Authorization` header is sent unless you put
   /// one in [headers] (for example your own app's session token).
+  ///
+  /// Credentials in [headers] (names containing auth, token, key, secret,
+  /// session or cookie) and in [baseUrl] (user info, and query parameters
+  /// with such names) are left out of `toString()` and of error messages.
+  /// Throws an [ArgumentError] for a header name that is not a valid HTTP
+  /// token or a value with control characters such as CR or LF (the value is
+  /// never included in the error).
   NexWallClient.proxy({
     required String baseUrl,
     Map<String, String> headers = const {},
@@ -97,7 +106,7 @@ class NexWallClient {
   }) : this._(
           mode: _Mode.proxy,
           baseUrl: baseUrl,
-          headers: headers,
+          headers: _checkHeaders(headers),
           httpClient: httpClient,
           timeout: timeout,
         );
@@ -117,6 +126,15 @@ class NexWallClient {
         _ownsHttpClient = httpClient == null {
     if (timeout <= Duration.zero) {
       throw ArgumentError.value(timeout, 'timeout', 'must be positive');
+    }
+    if (_apiKey != null &&
+        _baseUri.scheme != 'https' &&
+        !_isLoopback(_baseUri.host)) {
+      throw ArgumentError.value(
+          _safeUrl(_baseUri),
+          'baseUrl',
+          'must use https when an API key is set (plain http only for '
+              'localhost), so the key is never sent unencrypted');
     }
   }
 
@@ -148,6 +166,12 @@ class NexWallClient {
   final bool _ownsHttpClient;
   RateLimitInfo? _rateLimit;
 
+  /// Values replaced with `***` in error messages and bodies, longest first:
+  /// the API key, and credentials of a proxy (user info, auth headers, query
+  /// tokens). A server or proxy could echo any of them back, for example on a
+  /// debug error page that prints the request headers.
+  late final List<String> _secrets = _findSecrets();
+
   /// Per-request timeout.
   final Duration timeout;
 
@@ -174,7 +198,7 @@ class NexWallClient {
       throw NexWallInvalidResponseException(
         'Expected a "data" list in the categories response.',
         statusCode: 200,
-        body: json,
+        body: _redactBody(json),
       );
     }
     return List.unmodifiable(readObjects(data).map(WallpaperCategory.fromJson));
@@ -285,7 +309,7 @@ class NexWallClient {
       throw NexWallInvalidResponseException(
         'Expected a "data" object in the wallpaper response.',
         statusCode: 200,
-        body: json,
+        body: _redactBody(json),
       );
     }
     return Wallpaper.fromJson(data);
@@ -317,7 +341,8 @@ class NexWallClient {
   }
 
   @override
-  String toString() => 'NexWallClient(baseUrl: $_baseUri, mode: ${_mode.name})';
+  String toString() =>
+      'NexWallClient(baseUrl: ${_safeUrl(_baseUri)}, mode: ${_mode.name})';
 
   // ---------------------------------------------------------------------------
 
@@ -436,8 +461,12 @@ class NexWallClient {
         cause: error,
       );
     } on Exception catch (error) {
+      // ClientException.toString() appends the full URL (user info, query and
+      // search text included), so only its message is used.
+      final reason = error is http.ClientException ? error.message : '$error';
       throw NexWallNetworkException(
-        'Could not reach the NexWall API: $error',
+        'Could not reach the NexWall API at ${_safeUrl(uri)}: '
+        '${_redactText(reason)}',
         cause: error,
       );
     }
@@ -453,13 +482,15 @@ class NexWallClient {
         throw NexWallInvalidResponseException(
           'Expected a JSON object from the NexWall API (HTTP $status).',
           statusCode: status,
-          body: body,
+          body: _redactBody(body),
           rateLimit: rateLimit,
         );
       }
       return (json, rateLimit);
     }
-    throw _errorFor(status, response.reasonPhrase, body, rateLimit);
+    final reason = response.reasonPhrase;
+    throw _errorFor(status, reason == null ? null : _redactText(reason),
+        _redactBody(body), rateLimit);
   }
 
   Uri _buildUri(String path, Map<String, String> query) {
@@ -493,6 +524,105 @@ class NexWallClient {
     return key;
   }
 
+  static final RegExp _headerName = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
+
+  static final RegExp _sensitiveName = RegExp(
+      'auth|token|key|secret|session|cookie|passw',
+      caseSensitive: false);
+
+  /// Proxy headers must be valid: a CR or LF in a value could inject headers,
+  /// and dart:io would put the whole value in its exception message.
+  static Map<String, String> _checkHeaders(Map<String, String> headers) {
+    for (final MapEntry(:key, :value) in headers.entries) {
+      if (!_headerName.hasMatch(key)) {
+        throw ArgumentError(
+            'A header name is not a valid HTTP header name '
+                '(letters, digits and !#\$%&\'*+-.^_`|~ only).',
+            'headers');
+      }
+      if (value.codeUnits.any((u) => (u < 0x20 && u != 0x09) || u > 0x7e)) {
+        throw ArgumentError(
+            'The value of header "$key" contains control characters (such as '
+                'CR or LF) or non-ASCII characters.',
+            'headers');
+      }
+    }
+    return headers;
+  }
+
+  static bool _isLoopback(String host) =>
+      host == 'localhost' ||
+      host.endsWith('.localhost') ||
+      host == '::1' ||
+      RegExp(r'^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$').hasMatch(host);
+
+  /// [uri] without user info and query: safe to show in logs.
+  static String _safeUrl(Uri uri) => Uri(
+        scheme: uri.scheme,
+        host: uri.host,
+        port: uri.hasPort ? uri.port : null,
+        path: uri.path,
+      ).toString();
+
+  List<String> _findSecrets() {
+    final secrets = <String>{};
+    void add(String? value) {
+      final text = value?.trim();
+      if (text != null && text.length >= 6) secrets.add(text);
+    }
+
+    final key = _apiKey;
+    if (key != null) {
+      add(key);
+      add(key.substring(key.lastIndexOf('|') + 1)); // the secret of "42|secret"
+    }
+    final userInfo = _baseUri.userInfo;
+    if (userInfo.isNotEmpty) {
+      add(userInfo);
+      add(userInfo.substring(userInfo.indexOf(':') + 1));
+      try {
+        final decoded = Uri.decodeComponent(userInfo);
+        add(decoded);
+        add(decoded.substring(decoded.indexOf(':') + 1));
+      } on ArgumentError {
+        // not valid percent-encoding: the raw form above is enough
+      }
+    }
+    _baseUri.queryParameters.forEach((name, value) {
+      if (_sensitiveName.hasMatch(name)) add(value);
+    });
+    _headers.forEach((name, value) {
+      if (_sensitiveName.hasMatch(name)) {
+        add(value);
+        add(value.trim().split(' ').last); // the token of "Bearer token"
+      }
+    });
+    return List.unmodifiable(
+        secrets.toList()..sort((a, b) => b.length.compareTo(a.length)));
+  }
+
+  String _redactText(String text) {
+    var result = text;
+    for (final secret in _secrets) {
+      if (result.contains(secret)) result = result.replaceAll(secret, '***');
+    }
+    return result;
+  }
+
+  /// [value] (decoded JSON or text) with every secret replaced.
+  Object? _redactBody(Object? value) {
+    if (_secrets.isEmpty) return value;
+    if (value is String) return _redactText(value);
+    if (value is Map) {
+      return <String, Object?>{
+        for (final entry in value.entries)
+          _redactText(entry.key.toString()): _redactBody(entry.value),
+      };
+    }
+    if (value is List) return [for (final item in value) _redactBody(item)];
+    return value;
+  }
+
   static Uri _parseBaseUrl(String baseUrl) {
     final uri = Uri.tryParse(baseUrl.trim());
     if (uri == null ||
@@ -500,6 +630,14 @@ class NexWallClient {
         uri.host.isEmpty) {
       throw ArgumentError.value(
           baseUrl, 'baseUrl', 'must be an absolute http(s) URL');
+    }
+    try {
+      // Decoded on every request: a broken query must fail here, once.
+      Uri.splitQueryString(uri.query);
+    } on FormatException {
+      throw ArgumentError(
+          'baseUrl has a query that is not valid percent-encoded UTF-8.',
+          'baseUrl');
     }
     var path = uri.path;
     while (path.endsWith('/')) {
@@ -599,8 +737,7 @@ class NexWallClient {
           errorCode: errorCode,
           body: body,
           rateLimit: rateLimit,
-          retryAfter: rateLimit.retryAfter ??
-              (quotaRetry == null ? null : Duration(seconds: quotaRetry)),
+          retryAfter: rateLimit.retryAfter ?? retryDuration(quotaRetry),
           resetsAt: (resetsAt == null ? null : DateTime.tryParse(resetsAt))
                   ?.toUtc() ??
               (errorCode == 'rate_limit_exceeded' ? rateLimit.resetAt : null),

@@ -170,7 +170,9 @@ try {
 }
 ```
 
-After each response, `client.rateLimit` (and `page.rateLimit`) holds the `X-RateLimit-*` headers: `limit` and `remaining` for your daily quota, `resetAt` (the quota resets at 00:00 UTC) and `plan`.
+After each response, `client.rateLimit` (and `page.rateLimit`) holds the `X-RateLimit-*` headers: `limit` and `remaining` for your daily quota, `resetAt` (the quota resets at 00:00 UTC) and `plan`. Header values that cannot be valid (for example a reset time far outside the `DateTime` range) become `null`.
+
+The client never retries on its own and gives up after `timeout` (30 seconds by default). Error messages and `body` never contain your API key, or the credentials of a `proxy()` client: if a server echoes them back, they are replaced with `***`. Messages for network errors leave out the URL's user info and query.
 
 ## Plans
 
@@ -184,7 +186,7 @@ Current prices are on the [pricing page](https://nexwall.kodnextech.com/wallpape
 
 ## Keep your API key out of apps you ship
 
-Anything inside an APK, IPA or web build can be extracted, including an API key. A hard-coded key is fine for local development, but for a public app run a small backend proxy that holds the key and forwards requests, and point the app at it:
+Anything inside an APK, IPA or web build can be extracted, including an API key. (The client also refuses to send a key over plain `http://`, except to `localhost`.) A hard-coded key is fine for local development, but for a public app run a small backend proxy that holds the key and forwards requests, and point the app at it:
 
 ```dart
 final client = NexWallClient.proxy(
