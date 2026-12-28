@@ -1,3 +1,9 @@
+## 0.1.2
+
+Documentation only. The plan table states the current Free plan: 100 requests
+a day for the first 7 days, then 25 a day, and a rotating collection of up to
+2,000 images.
+
 ## 0.1.1
 
 Security and robustness fixes from an attacker's-eye review. No API changes.

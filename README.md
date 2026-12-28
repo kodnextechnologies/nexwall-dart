@@ -63,7 +63,7 @@ Future<void> main() async {
 
 Filters:
 
-- `perPage`: 1 to 100 (the API default is 50). `page`: 1 to 1000.
+- `perPage`: 1 to 100 (the API default is 50; Free keys get at most 20 per page). `page`: 1 to 1000.
 - `sort`: `WallpaperSort.newest` (default), `oldest`, `popular` or `random`. `random` returns one random sample drawn from the newest 200 matches, so it has no further pages.
 - `search`: 2 to 100 characters, matched against wallpaper tags.
 - `type`: `WallpaperType.image` or `WallpaperType.live` (live needs the Ultra plan).
@@ -178,8 +178,8 @@ The client never retries on its own and gives up after `timeout` (30 seconds by 
 
 | Plan | Requests per day | Requests per minute | API keys | Content |
 |---|---|---|---|---|
-| Free | 100 | 60 | 1 | Non-premium image categories |
-| Pro (`premium` in the API) | 10,000 | 180 | 3 | Adds premium image categories |
+| Free | 100 for the first 7 days, then 25 | 60 | 1 | A rotating collection of up to 2,000 non-premium images, each added at least 30 days ago, up to 20 per page |
+| Pro (`premium` in the API) | 10,000 | 180 | 3 | Every image, including the premium categories |
 | Ultra (`ultra`) | 50,000 | 300 | 5 | Adds live (video) wallpapers |
 
 Current prices are on the [pricing page](https://nexwall.kodnextech.com/wallpaper-api/pricing).
